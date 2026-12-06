@@ -12,7 +12,8 @@ if (Object.values(pins).some(pin => !/^\d{6}$/.test(pin)) || pins.anya === pins.
 const db = new DatabaseSync('/data/contributions.sqlite');
 db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;');
 try {
-  if (db.prepare('PRAGMA user_version').get().user_version === 0) {
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  if (version === 0) {
     const previousTable = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'contributions'").get();
     if (previousTable) db.exec('ALTER TABLE contributions RENAME TO contributions_legacy;');
     db.exec(`
@@ -33,8 +34,9 @@ try {
         DROP TABLE contributions_legacy;
       `);
     }
-    db.exec('CREATE INDEX contributions_period ON contributions(period, id); PRAGMA user_version = 1;');
+    db.exec('CREATE INDEX contributions_period ON contributions(period, id);');
   }
+  if (version < 2) db.exec('ALTER TABLE contributions ADD COLUMN deleted_at TEXT; PRAGMA user_version = 2;');
   db.exec('COMMIT;');
 } catch (error) {
   db.exec('ROLLBACK;');
@@ -42,14 +44,15 @@ try {
 }
 
 const queries = {
-  totals: db.prepare('SELECT goal, SUM(cents) AS cents FROM contributions GROUP BY goal'),
+  totals: db.prepare('SELECT goal, SUM(cents) AS cents FROM contributions WHERE deleted_at IS NULL GROUP BY goal'),
   years: db.prepare('SELECT DISTINCT substr(period, 1, 4) AS year FROM contributions ORDER BY year DESC'),
-  history: db.prepare('SELECT goal, person, cents, created_at FROM contributions WHERE period = ? ORDER BY id DESC'),
+  history: db.prepare('SELECT id, goal, person, cents, created_at, deleted_at FROM contributions WHERE period = ? ORDER BY id DESC'),
   annual: db.prepare(`SELECT substr(period, 6, 2) AS month, goal, person, SUM(cents) AS cents
-    FROM contributions WHERE period BETWEEN ? AND ? GROUP BY month, goal, person`),
+    FROM contributions WHERE period BETWEEN ? AND ? AND deleted_at IS NULL GROUP BY month, goal, person`),
   insert: db.prepare(`INSERT INTO contributions (request_id, goal, person, cents, period, created_at)
     VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO NOTHING`),
   existing: db.prepare('SELECT goal, person, cents FROM contributions WHERE request_id = ?'),
+  markDeleted: db.prepare('UPDATE contributions SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ? AND person = ?'),
 };
 
 const assets = new Map([
@@ -209,6 +212,15 @@ async function handle(request, response) {
       }
     }
     return send(response, result.changes ? 201 : 200, { period: currentPeriod });
+  }
+
+  if (method === 'POST' && path === '/api/contributions/delete') {
+    const { id } = await body(request);
+    if (!Number.isSafeInteger(id) || id < 1) throw new RequestError(400, 'Проверьте номер записи.');
+    if (!queries.markDeleted.run(now.toISOString(), id, person).changes) {
+      throw new RequestError(404, 'Запись не найдена среди ваших пополнений.');
+    }
+    return send(response, 200, {});
   }
 
   throw new RequestError(404, 'Страница не найдена.');
