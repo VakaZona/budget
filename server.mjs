@@ -36,7 +36,18 @@ try {
     }
     db.exec('CREATE INDEX contributions_period ON contributions(period, id);');
   }
-  if (version < 2) db.exec('ALTER TABLE contributions ADD COLUMN deleted_at TEXT; PRAGMA user_version = 2;');
+  if (version < 2) db.exec('ALTER TABLE contributions ADD COLUMN deleted_at TEXT;');
+  if (version < 3) {
+    db.exec(`
+      ALTER TABLE contributions ADD COLUMN kind TEXT NOT NULL DEFAULT 'deposit' CHECK (kind IN ('deposit', 'expense'));
+      ALTER TABLE contributions ADD COLUMN comment TEXT NOT NULL DEFAULT ''
+        CHECK (kind = 'deposit' OR length(trim(comment)) BETWEEN 1 AND 300);
+      CREATE VIEW goal_balances AS
+        SELECT goal, SUM(CASE kind WHEN 'expense' THEN -cents ELSE cents END) AS cents
+        FROM contributions WHERE deleted_at IS NULL GROUP BY goal;
+      PRAGMA user_version = 3;
+    `);
+  }
   db.exec('COMMIT;');
 } catch (error) {
   db.exec('ROLLBACK;');
@@ -44,15 +55,22 @@ try {
 }
 
 const queries = {
-  totals: db.prepare('SELECT goal, SUM(cents) AS cents FROM contributions WHERE deleted_at IS NULL GROUP BY goal'),
+  totals: db.prepare('SELECT goal, cents FROM goal_balances'),
   years: db.prepare('SELECT DISTINCT substr(period, 1, 4) AS year FROM contributions ORDER BY year DESC'),
-  history: db.prepare('SELECT id, goal, person, cents, created_at, deleted_at FROM contributions WHERE period = ? ORDER BY id DESC'),
+  history: db.prepare('SELECT id, goal, person, cents, kind, comment, created_at, deleted_at FROM contributions WHERE period = ? ORDER BY id DESC'),
   annual: db.prepare(`SELECT substr(period, 6, 2) AS month, goal, person, SUM(cents) AS cents
-    FROM contributions WHERE period BETWEEN ? AND ? AND deleted_at IS NULL GROUP BY month, goal, person`),
-  insert: db.prepare(`INSERT INTO contributions (request_id, goal, person, cents, period, created_at)
-    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO NOTHING`),
-  existing: db.prepare('SELECT goal, person, cents FROM contributions WHERE request_id = ?'),
-  markDeleted: db.prepare('UPDATE contributions SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ? AND person = ?'),
+    FROM contributions WHERE period BETWEEN ? AND ? AND kind = 'deposit' AND deleted_at IS NULL GROUP BY month, goal, person`),
+  annualExpenses: db.prepare(`SELECT COALESCE(SUM(cents), 0) AS cents FROM contributions
+    WHERE period BETWEEN ? AND ? AND kind = 'expense' AND deleted_at IS NULL`),
+  insert: db.prepare(`INSERT INTO contributions (request_id, goal, person, cents, period, created_at, kind, comment)
+    SELECT $requestId, $goal, $person, $amount, $period, $createdAt, $kind, $comment
+    WHERE $kind = 'deposit' OR $amount <= COALESCE((SELECT cents FROM goal_balances WHERE goal = $goal), 0)
+    ON CONFLICT(request_id) DO NOTHING`),
+  existing: db.prepare('SELECT goal, person, cents, kind, comment, period FROM contributions WHERE request_id = ?'),
+  owned: db.prepare('SELECT 1 FROM contributions WHERE id = ? AND person = ?'),
+  markDeleted: db.prepare(`UPDATE contributions SET deleted_at = COALESCE(deleted_at, ?)
+    WHERE id = ? AND person = ? AND (deleted_at IS NOT NULL OR kind = 'expense' OR
+      cents <= (SELECT cents FROM goal_balances WHERE goal = contributions.goal))`),
 };
 
 const assets = new Map([
@@ -189,36 +207,48 @@ async function handle(request, response) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new RequestError(400, 'Выберите месяц.');
     const year = period.slice(0, 4);
     const years = [...new Set([currentPeriod.slice(0, 4), ...queries.years.all().map(row => row.year)])];
+    const annualRange = [`${year}-01`, `${year}-12`];
     return send(response, 200, {
       period, currentPeriod, years, timeZone,
       totals: Object.fromEntries(queries.totals.all().map(row => [row.goal, row.cents])),
       history: queries.history.all(period),
-      annual: queries.annual.all(`${year}-01`, `${year}-12`),
+      annual: queries.annual.all(...annualRange),
+      annualExpenses: queries.annualExpenses.get(...annualRange).cents,
     });
   }
 
   if (method === 'POST' && path === '/api/contributions') {
-    const { goal, amount, requestId } = await body(request);
+    const { goal, amount, requestId, kind = 'deposit', comment: rawComment = '' } = await body(request);
     if (typeof goal !== 'string' || !Object.hasOwn(goals, goal) || !Number.isSafeInteger(amount) ||
         amount < 1 || amount > 99_999_999_999 || typeof requestId !== 'string' ||
         !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(requestId)) {
-      throw new RequestError(400, 'Проверьте категорию и сумму пополнения.');
+      throw new RequestError(400, 'Проверьте категорию и сумму операции.');
     }
-    const result = queries.insert.run(requestId, goal, person, amount, currentPeriod, now.toISOString());
+    if (kind !== 'deposit' && kind !== 'expense') throw new RequestError(400, 'Выберите тип операции.');
+    const comment = typeof rawComment === 'string' ? rawComment.trim() : '';
+    if (kind === 'expense' && (!comment || comment.length > 300 || comment.includes('\0'))) {
+      throw new RequestError(400, 'Добавьте комментарий длиной до 300 символов.');
+    }
+    const savedComment = kind === 'expense' ? comment : '';
+    const result = queries.insert.run({ requestId, goal, person, amount, period: currentPeriod, createdAt: now.toISOString(), kind, comment: savedComment });
     if (!result.changes) {
       const existing = queries.existing.get(requestId);
-      if (existing.person !== person || existing.goal !== goal || existing.cents !== amount) {
-        throw new RequestError(409, 'Запрос уже использован для другого пополнения.');
+      if (!existing) throw new RequestError(409, 'В этой категории недостаточно средств.');
+      if (existing.person !== person || existing.goal !== goal || existing.cents !== amount ||
+          existing.kind !== kind || existing.comment !== savedComment) {
+        throw new RequestError(409, 'Запрос уже использован для другой операции.');
       }
+      return send(response, 200, { period: existing.period });
     }
-    return send(response, result.changes ? 201 : 200, { period: currentPeriod });
+    return send(response, 201, { period: currentPeriod });
   }
 
   if (method === 'POST' && path === '/api/contributions/delete') {
     const { id } = await body(request);
     if (!Number.isSafeInteger(id) || id < 1) throw new RequestError(400, 'Проверьте номер записи.');
     if (!queries.markDeleted.run(now.toISOString(), id, person).changes) {
-      throw new RequestError(404, 'Запись не найдена среди ваших пополнений.');
+      if (!queries.owned.get(id, person)) throw new RequestError(404, 'Запись не найдена среди ваших операций.');
+      throw new RequestError(409, 'Удаление сделает остаток по категории отрицательным.');
     }
     return send(response, 200, {});
   }

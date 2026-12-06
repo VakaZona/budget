@@ -76,7 +76,7 @@
       <div id="reports" class="reports" hidden>
         <section class="panel">
           <div class="section-title report-heading">
-            <h2>История пополнений</h2>
+            <h2>История операций</h2>
             <div class="period-controls">
               <label><span class="sr-only">Месяц истории</span><select id="history-month"></select></label>
               <label><span class="sr-only">Год истории и итогов</span><select id="history-year"></select></label>
@@ -88,6 +88,7 @@
           <div class="section-title"><h2 id="annual-title">Итоги за год</h2></div>
           <div class="table-scroll annual-wide" tabindex="0" role="region" aria-labelledby="annual-title">
             <table class="annual-table">
+              <caption class="sr-only">Пополнения по месяцам и категориям</caption>
               <thead id="annual-head"></thead>
               <tbody id="annual-rows"></tbody>
               <tfoot id="annual-total"></tfoot>
@@ -97,12 +98,13 @@
             <label for="annual-goal">Категория в годовом отчёте</label>
             <select id="annual-goal"></select>
             <table aria-labelledby="annual-title">
+              <caption class="sr-only">Пополнения по месяцам</caption>
               <thead><tr><th scope="col">Месяц</th><th scope="col">Аня</th><th scope="col">Валера</th><th scope="col">Всего, ₽</th></tr></thead>
               <tbody id="annual-compact-rows"></tbody>
               <tfoot id="annual-compact-total"></tfoot>
             </table>
           </div>
-          <div id="annual-summary" class="annual-summary" aria-label="Взносы за год по всем категориям"></div>
+          <div id="annual-summary" class="annual-summary" aria-label="Пополнения и расходы за год по всем категориям"></div>
         </section>
       </div>
     </section>
@@ -119,6 +121,10 @@
       <select id="contribution-goal" autofocus required></select>
       <label for="contribution-amount">Сумма</label>
       <div class="money-field"><input id="contribution-amount" placeholder="0" inputmode="decimal" autocomplete="off" required><span aria-hidden="true">₽</span></div>
+      <div id="expense-details" hidden>
+        <label for="expense-comment">Комментарий</label>
+        <textarea id="expense-comment" rows="2" maxlength="300" placeholder="Например, купили лампу"></textarea>
+      </div>
       <p id="contribution-status" class="status" role="status"></p>
       <button class="primary" id="save-contribution">Сохранить пополнение</button>
     </form>
@@ -126,9 +132,9 @@
 
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-details delete-description">
     <form id="delete-form">
-      <h2 id="delete-title">Удалить пополнение?</h2>
+      <h2 id="delete-title">Удалить запись?</h2>
       <p id="delete-details"></p>
-      <p id="delete-description" class="muted">Запись останется в истории со статусом «Удалена». Сумма будет исключена из итогов.</p>
+      <p id="delete-description" class="muted">Запись останется в истории со статусом «Удалена». Баланс и итоги будут пересчитаны.</p>
       <p id="delete-status" class="status" role="status"></p>
       <div class="delete-actions">
         <button id="cancel-delete" class="quiet" type="button" autofocus>Отмена</button>

@@ -11,6 +11,7 @@ const months = Array.from({ length: 12 }, (_, index) => {
 });
 
 const money = cents => rubles.format(cents / 100);
+const escapeText = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const goalIds = Object.keys(goals);
 const personIds = Object.keys(people);
 const annualColumns = goalIds.flatMap(goal => personIds.map(id => ({ goal, person: id })));
@@ -18,6 +19,7 @@ const annualGoal = $('annual-goal');
 const dialog = $('contribution-dialog');
 const deleteDialog = $('delete-dialog');
 const loginForm = $('login-form');
+const expenseComment = $('expense-comment');
 let person = null;
 let period = '';
 let currentPeriod = '';
@@ -27,6 +29,7 @@ let latestLoad = 0;
 let annualReport = null;
 let deleting = false;
 let selectedContribution;
+let operationKind = 'deposit';
 
 async function api(path, payload) {
   const options = payload === undefined ? {} : {
@@ -161,27 +164,35 @@ function renderSavings(data) {
   $('history-month').value = month;
   $('goal-cards').innerHTML = goalIds.map(id => {
     const goal = goals[id];
+    const balance = data.totals[id] ?? 0;
     return `<article class="goal-card ${id}">
       <span class="goal-icon" aria-hidden="true">${goal.icon}</span>
-      <div class="goal-details"><h2>${goal.title}</h2><p>За всё время</p></div>
-      <strong>${money(data.totals[id] ?? 0)}</strong>
+      <div class="goal-details"><h2>${goal.title}</h2><p>Остаток</p></div>
+      <div class="goal-amount">
+        <strong>${money(balance)}</strong>
+        <button class="spend-button" type="button" data-expense-goal="${id}" aria-label="Списать: ${goal.title}" ${balance <= 0 ? 'disabled' : ''}>Списать</button>
+      </div>
     </article>`;
   }).join('');
 
   const date = new Intl.DateTimeFormat('ru-RU', { year: 'numeric', month: 'short', day: 'numeric', timeZone: data.timeZone });
   $('history-content').innerHTML = data.history.length ? `
     <table class="history-table">
-      <thead><tr><th scope="col" class="history-date">Дата</th><th scope="col" class="history-person">Кто внёс</th><th scope="col">Категория</th><th scope="col">Сумма</th></tr></thead>
+      <thead><tr><th scope="col" class="history-date">Дата</th><th scope="col" class="history-person">Кто</th><th scope="col">Операция</th><th scope="col">Сумма</th></tr></thead>
       <tbody>${data.history.map(row => {
         const day = date.format(new Date(row.created_at));
         const name = people[row.person];
         const title = goals[row.goal].title;
-        const amount = money(row.cents);
+        const expense = row.kind === 'expense';
+        const type = expense ? 'Расход' : 'Пополнение';
+        const amount = expense ? `−${money(row.cents)}` : `+${money(row.cents)}`;
+        const comment = expense ? `<span class="history-comment">${escapeText(row.comment)}</span>` : '';
+        const amountClass = row.deleted_at ? 'deleted-amount' : expense ? 'expense-amount' : '';
         const action = row.deleted_at ? '<span class="deleted-status">Удалена</span>' : row.person === person ?
-          `<button class="delete-entry" type="button" data-delete-id="${row.id}" data-details="${title} · ${amount} · ${day}" aria-label="Удалить пополнение: ${title}, ${amount}, ${day}">Удалить</button>` : '';
-        return `<tr><td class="history-date">${day}</td><td class="history-person">${name}</td><td>${title}<span class="history-meta">${name} · ${day}</span></td><td><span class="${row.deleted_at ? 'deleted-amount' : ''}">${amount}</span>${action}</td></tr>`;
+          `<button class="delete-entry" type="button" data-delete-id="${row.id}" data-details="${type} · ${title} · ${amount} · ${day}" aria-label="Удалить запись: ${title}, ${amount}, ${day}">Удалить</button>` : '';
+        return `<tr><td class="history-date">${day}</td><td class="history-person">${name}</td><td><span class="history-type">${type}</span>${title}${comment}<span class="history-meta">${name} · ${day}</span></td><td><span class="${amountClass}">${amount}</span>${action}</td></tr>`;
       }).join('')}</tbody>
-    </table>` : '<p class="empty">В этом месяце пока нет пополнений.</p>';
+    </table>` : '<p class="empty">В этом месяце пока нет операций.</p>';
 
   const sums = new Map(data.annual.map(row => [`${row.month}-${row.goal}-${row.person}`, row.cents]));
   const totals = annualColumns.map(() => 0);
@@ -196,8 +207,8 @@ function renderSavings(data) {
   $('annual-total').innerHTML = annualRow('Итого', totals);
   $('annual-title').textContent = `Итоги за ${year} год`;
   $('annual-summary').innerHTML = totalsByPerson(totals).map((value, index) =>
-    `<p><span>${people[personIds[index]]} за год</span><strong>${money(value)}</strong></p>`
-  ).join('');
+    `<p><span>Взносы · ${people[personIds[index]]}</span><strong>${money(value)}</strong></p>`
+  ).join('') + `<p class="annual-expenses"><span>Потрачено за год</span><strong>${money(data.annualExpenses ?? 0)}</strong></p>`;
   renderCompactAnnual();
   $('reports').hidden = false;
   $('add-contribution').disabled = false;
@@ -233,13 +244,26 @@ for (const control of [$('history-month'), $('history-year')]) {
   control.addEventListener('change', () => loadSavings(`${$('history-year').value}-${$('history-month').value}`));
 }
 $('contribution-goal').replaceChildren(...goalIds.map(id => new Option(goals[id].title, id)));
-$('add-contribution').addEventListener('click', () => {
+function openOperation(kind, goal) {
+  if (saving) return;
+  operationKind = kind;
+  const expense = kind === 'expense';
   const [year, month] = currentPeriod.split('-');
   $('contributor').textContent = `${people[person]} · ${months[Number(month) - 1]} ${year}`;
   $('contribution-status').textContent = '';
   $('contribution-form').reset();
+  $('dialog-title').textContent = expense ? 'Списать из накоплений' : 'Новое пополнение';
+  $('save-contribution').textContent = expense ? 'Записать расход' : 'Сохранить пополнение';
+  $('expense-details').hidden = !expense;
+  expenseComment.required = expense;
+  if (goal) $('contribution-goal').value = goal;
   pendingContribution = undefined;
   dialog.showModal();
+}
+$('add-contribution').addEventListener('click', () => openOperation('deposit'));
+$('goal-cards').addEventListener('click', event => {
+  const button = event.target.closest('button[data-expense-goal]');
+  if (button) openOperation('expense', button.dataset.expenseGoal);
 });
 $('close-dialog').addEventListener('click', () => dialog.close());
 dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
@@ -264,7 +288,7 @@ $('delete-form').addEventListener('submit', async event => {
   try {
     await api('contributions/delete', { id: selectedContribution });
     deleteDialog.close();
-    await loadSavings(period, 'Пополнение удалено.');
+    await loadSavings(period, 'Запись удалена.');
   } catch (error) {
     $('delete-status').textContent = error.message;
   } finally {
@@ -278,15 +302,22 @@ $('contribution-form').addEventListener('submit', async event => {
   if (saving) return;
   const amount = parseMoney($('contribution-amount').value);
   const goal = $('contribution-goal').value;
+  const kind = operationKind;
+  const comment = kind === 'expense' ? expenseComment.value.trim() : '';
   if (!amount) {
     $('contribution-status').textContent = 'Введите сумму больше нуля с точностью до копеек.';
     return;
   }
-  if (pendingContribution?.goal !== goal || pendingContribution?.amount !== amount) {
+  if (kind === 'expense' && !comment) {
+    $('contribution-status').textContent = 'Укажи, на что потратили деньги.';
+    expenseComment.focus();
+    return;
+  }
+  if (pendingContribution?.goal !== goal || pendingContribution?.amount !== amount || pendingContribution?.comment !== comment) {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
     const requestId = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
-    pendingContribution = { goal, amount, requestId };
+    pendingContribution = { goal, amount, kind, comment, requestId };
   }
   saving = true;
   $('contribution-status').textContent = '';
@@ -294,7 +325,7 @@ $('contribution-form').addEventListener('submit', async event => {
   try {
     const result = await api('contributions', pendingContribution);
     dialog.close();
-    await loadSavings(result.period, 'Пополнение сохранено.');
+    await loadSavings(result.period, kind === 'expense' ? 'Расход записан.' : 'Пополнение сохранено.');
   } catch (error) {
     $('contribution-status').textContent = error.message;
   } finally {
