@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6ef">
+  <title>Семейный бюджет</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">₽</span> Семейный бюджет</div>
+      <nav id="navigation" aria-label="Разделы" hidden>
+        <a href="#calculator" data-page="calculator">Калькулятор</a>
+        <a href="#savings" data-page="savings">Накопления</a>
+      </nav>
+      <div id="account" class="account" hidden>
+        <span id="person-name" class="person"></span>
+        <button id="logout" type="button" class="quiet">Выйти</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <p id="startup" class="status" role="status">Загружаем бюджет…</p>
+    <section id="login" class="login-panel panel" hidden>
+      <span class="brand-mark login-mark" aria-hidden="true">₽</span>
+      <h1>Вход в бюджет</h1>
+      <p class="muted">Введите свой шестизначный код.</p>
+      <form id="login-form">
+        <label for="pin">Код доступа</label>
+        <input id="pin" inputmode="numeric" type="password" maxlength="6" pattern="[0-9]{6}" autocomplete="current-password" required>
+        <p id="login-status" class="status" role="status"></p>
+        <button class="primary">Войти</button>
+      </form>
+    </section>
+
+    <section id="calculator" hidden>
+      <div class="page-heading">
+        <h1>Калькулятор бюджета</h1>
+        <p class="muted">Распределите доход по категориям для выбранного профиля.</p>
+      </div>
+      <div class="calc-grid">
+        <div class="panel calc-settings">
+          <h2>Параметры расчёта</h2>
+          <label for="income">Доход за месяц</label>
+          <div class="money-field"><input id="income" value="150 000" inputmode="decimal" autocomplete="off"><span aria-hidden="true">₽</span></div>
+          <fieldset>
+            <legend>Профиль</legend>
+            <div class="segmented">
+              <label><input type="radio" name="profile" value="debt" checked><span>С долгами</span></label>
+              <label><input type="radio" name="profile" value="clear"><span>Без долгов</span></label>
+            </div>
+          </fieldset>
+          <p id="calculator-status" class="status" role="status"></p>
+        </div>
+        <section class="panel allocation">
+          <div class="section-title"><h2>Распределение</h2><strong id="income-total"></strong></div>
+          <table>
+            <thead><tr><th scope="col">Категория</th><th scope="col">Доля</th><th scope="col">Сумма</th></tr></thead>
+            <tbody id="allocation-rows"></tbody>
+          </table>
+        </section>
+      </div>
+    </section>
+
+    <section id="savings" hidden>
+      <div class="page-heading savings-heading">
+        <div><h1>Накопления</h1><p class="muted">Общие цели Ани и Валеры.</p></div>
+        <button id="add-contribution" class="primary" type="button"><span aria-hidden="true">＋</span> Пополнить</button>
+      </div>
+      <div id="goal-cards" class="goal-grid"></div>
+      <p id="savings-status" class="status" role="status"></p>
+      <div id="reports" class="reports" hidden>
+        <section class="panel">
+          <div class="section-title report-heading">
+            <h2>История пополнений</h2>
+            <div class="period-controls">
+              <label><span class="sr-only">Месяц истории</span><select id="history-month"></select></label>
+              <label><span class="sr-only">Год истории и итогов</span><select id="history-year"></select></label>
+            </div>
+          </div>
+          <div id="history-content"></div>
+        </section>
+        <section class="panel">
+          <div class="section-title"><h2 id="annual-title">Итоги за год</h2></div>
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="annual-title">
+            <table class="annual-table">
+              <thead id="annual-head"></thead>
+              <tbody id="annual-rows"></tbody>
+              <tfoot id="annual-total"></tfoot>
+            </table>
+          </div>
+          <p id="annual-summary" class="annual-summary"></p>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="contribution-dialog" aria-labelledby="dialog-title">
+    <form id="contribution-form">
+      <div class="section-title">
+        <h2 id="dialog-title">Новое пополнение</h2>
+        <button id="close-dialog" type="button" class="close" aria-label="Закрыть">×</button>
+      </div>
+      <p id="contributor" class="muted"></p>
+      <label for="contribution-goal">Категория</label>
+      <select id="contribution-goal" required></select>
+      <label for="contribution-amount">Сумма</label>
+      <div class="money-field"><input id="contribution-amount" placeholder="0" inputmode="decimal" autocomplete="off" required><span aria-hidden="true">₽</span></div>
+      <p id="contribution-status" class="status" role="status"></p>
+      <button class="primary" id="save-contribution">Сохранить пополнение</button>
+    </form>
+  </dialog>
+</body>
+</html>

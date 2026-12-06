@@ -1,0 +1,15 @@
+services:
+  budget:
+    build: .
+    ports:
+      - "127.0.0.1:${BUDGET_PORT:-8080}:3000"
+    environment:
+      ANYA_PIN: ${ANYA_PIN:?Set ANYA_PIN in .env}
+      VALERA_PIN: ${VALERA_PIN:?Set VALERA_PIN in .env}
+      TZ: ${TZ:-Asia/Barnaul}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+    volumes:
+      - contributions:/data
+    restart: unless-stopped
+volumes:
+  contributions:
