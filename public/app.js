@@ -16,6 +16,9 @@ const goalIds = Object.keys(goals);
 const personIds = Object.keys(people);
 const annualColumns = goalIds.flatMap(goal => personIds.map(id => ({ goal, person: id })));
 const annualGoal = $('annual-goal');
+const annualYear = $('annual-year');
+const historyYear = $('history-year');
+const historyMonth = $('history-month');
 const dialog = $('contribution-dialog');
 const deleteDialog = $('delete-dialog');
 const loginForm = $('login-form');
@@ -159,9 +162,10 @@ function renderSavings(data) {
   period = data.period;
   currentPeriod = data.currentPeriod;
   const [year, month] = period.split('-');
-  $('history-year').replaceChildren(...data.years.map(value => new Option(value, value)));
-  $('history-year').value = year;
-  $('history-month').value = month;
+  historyYear.replaceChildren(...data.years.map(value => new Option(value, value)));
+  annualYear.replaceChildren(...data.years.map(value => new Option(`Итоги за ${value} год`, value)));
+  historyYear.value = annualYear.value = year;
+  historyMonth.value = month;
   $('goal-cards').innerHTML = goalIds.map(id => {
     const goal = goals[id];
     const balance = data.totals[id] ?? 0;
@@ -205,7 +209,7 @@ function renderSavings(data) {
   annualReport = { rows, totals };
   $('annual-rows').innerHTML = rows.map((values, index) => annualRow(months[index], values)).join('');
   $('annual-total').innerHTML = annualRow('Итого', totals);
-  $('annual-title').textContent = `Итоги за ${year} год`;
+  $('annual-title').setAttribute('aria-label', `Итоги за ${year} год`);
   $('annual-summary').innerHTML = totalsByPerson(totals).map((value, index) =>
     `<p><span>Взносы · ${people[personIds[index]]}</span><strong>${money(value)}</strong></p>`
   ).join('') + `<p class="annual-expenses"><span>Потрачено за год</span><strong>${money(data.annualExpenses ?? 0)}</strong></p>`;
@@ -225,13 +229,15 @@ async function loadSavings(nextPeriod = period, message = '') {
   } catch (error) {
     if (load !== latestLoad) return;
     if (period) {
-      [$('history-year').value, $('history-month').value] = period.split('-');
+      const [year, month] = period.split('-');
+      historyYear.value = annualYear.value = year;
+      historyMonth.value = month;
     }
     $('savings-status').textContent = error.message;
   }
 }
 
-$('history-month').replaceChildren(...months.map((name, index) => new Option(name, String(index + 1).padStart(2, '0'))));
+historyMonth.replaceChildren(...months.map((name, index) => new Option(name, String(index + 1).padStart(2, '0'))));
 annualGoal.replaceChildren(new Option('Все категории', 'all'), ...goalIds.map(id => new Option(goals[id].reportTitle, id)));
 annualGoal.addEventListener('change', renderCompactAnnual);
 const annualHead = $('annual-head');
@@ -240,9 +246,13 @@ annualHead.innerHTML = `
   <tr><th scope="col" rowspan="2">Месяц</th>${goalIds.map(id => `<th scope="colgroup" colspan="${personIds.length}">${goals[id].reportTitle}</th>`).join('')}<th scope="col" rowspan="2">Общий итог</th></tr>
   <tr>${annualColumns.map(column => `<th scope="col">${people[column.person]}</th>`).join('')}</tr>
 `;
-for (const control of [$('history-month'), $('history-year')]) {
-  control.addEventListener('change', () => loadSavings(`${$('history-year').value}-${$('history-month').value}`));
+function selectReportPeriod(year) {
+  historyYear.value = annualYear.value = year;
+  void loadSavings(`${year}-${historyMonth.value}`);
 }
+historyMonth.addEventListener('change', () => selectReportPeriod(historyYear.value));
+historyYear.addEventListener('change', () => selectReportPeriod(historyYear.value));
+annualYear.addEventListener('change', () => selectReportPeriod(annualYear.value));
 $('contribution-goal').replaceChildren(...goalIds.map(id => new Option(goals[id].title, id)));
 function openOperation(kind, goal) {
   if (saving) return;

@@ -56,7 +56,6 @@ try {
 
 const queries = {
   totals: db.prepare('SELECT goal, cents FROM goal_balances'),
-  years: db.prepare('SELECT DISTINCT substr(period, 1, 4) AS year FROM contributions ORDER BY year DESC'),
   history: db.prepare('SELECT id, goal, person, cents, kind, comment, created_at, deleted_at FROM contributions WHERE period = ? ORDER BY id DESC'),
   annual: db.prepare(`SELECT substr(period, 6, 2) AS month, goal, person, SUM(cents) AS cents
     FROM contributions WHERE period BETWEEN ? AND ? AND kind = 'deposit' AND deleted_at IS NULL GROUP BY month, goal, person`),
@@ -206,7 +205,9 @@ async function handle(request, response) {
     const period = url.searchParams.get('period') ?? currentPeriod;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new RequestError(400, 'Выберите месяц.');
     const year = period.slice(0, 4);
-    const years = [...new Set([currentPeriod.slice(0, 4), ...queries.years.all().map(row => row.year)])];
+    const firstYear = 2026;
+    const lastYear = Number(currentPeriod.slice(0, 4)) + 1;
+    const years = Array.from({ length: lastYear - firstYear + 1 }, (_, index) => String(firstYear + index));
     const annualRange = [`${year}-01`, `${year}-12`];
     return send(response, 200, {
       period, currentPeriod, years, timeZone,
